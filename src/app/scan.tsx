@@ -33,11 +33,13 @@ import {
   collectScanWords,
   dedupeScanWords,
   mapFrameToView,
+  padScanBoxes,
   resolveScanWords,
   scanWordBox,
   uprightPhotoSize,
   uprightScanFrame,
   uprightScanPoint,
+  type ScanBox,
   type ScanHit,
   type ScanWord,
 } from '@/logic/scan';
@@ -53,6 +55,8 @@ interface ScanResult {
   photo: { uri: string; width: number; height: number };
   /** Every recognized word with its photo-pixel frame (overlay). */
   words: ScanWord[];
+  /** Highlight box per entry of `words`, in photo pixels. */
+  boxes: (ScanBox | null)[];
   /** Unique words in reading order (list below the photo). */
   unique: ScanWord[];
   hits: Map<string, ScanHit>;
@@ -118,7 +122,7 @@ export default function ScanScreen() {
       );
       const unique = dedupeScanWords(words);
       const hits = await resolveScanWords(getDb(), unique.map((w) => w.norm));
-      setResult({ photo, words, unique, hits });
+      setResult({ photo, words, boxes: padScanBoxes(words.map(scanWordBox)), unique, hits });
     } catch {
       setFailed(true);
     } finally {
@@ -371,7 +375,7 @@ function ResultView({
               onLoad={(e) => setDecoded({ width: e.source.width, height: e.source.height })}
             />
             {decoded && result.words.map((w, i) => {
-              const wordBox = scanWordBox(w);
+              const wordBox = result.boxes[i];
               if (!wordBox) return null;
               const box = mapFrameToView(wordBox.frame, photo, { width: canvasW, height: canvasH });
               if (!box) return null;
@@ -388,7 +392,8 @@ function ResultView({
                       width: box.width,
                       height: box.height,
                       transform: [{ rotate: `${wordBox.angle}rad` }],
-                      borderColor: known ? t.primary : t.inkFaint,
+                      borderRadius: Math.min(4, box.height / 4),
+                      backgroundColor: known ? t.primary : t.inkFaint,
                     },
                   ]}
                 />
@@ -537,8 +542,8 @@ const styles = StyleSheet.create({
   },
   wordBox: {
     position: 'absolute',
-    borderWidth: 1.5,
-    borderRadius: 4,
+    // A translucent marker instead of an outline keeps small text readable.
+    opacity: 0.35,
   },
   resultHead: {
     flexDirection: 'row',

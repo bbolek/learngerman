@@ -7,6 +7,7 @@ import {
   collectScanWords,
   dedupeScanWords,
   mapFrameToView,
+  padScanBoxes,
   resolveScanWords,
   scanWordBox,
   uprightPhotoSize,
@@ -231,6 +232,39 @@ describe('scanWordBox', () => {
       angle: 0,
     });
     expect(scanWordBox({ frame: null, cornerPoints: null })).toBeNull();
+  });
+});
+
+describe('padScanBoxes', () => {
+  const box = (left: number, width: number, top = 0) => ({
+    frame: { left, top, width, height: 100 },
+    angle: 0,
+  });
+
+  it('pads a lone word, more on the left, and keeps nulls in place', () => {
+    const [none, padded] = padScanBoxes([null, box(1000, 400)]);
+    expect(none).toBeNull();
+    expect(padded!.frame.left).toBeCloseTo(940);
+    expect(padded!.frame.width).toBeCloseTo(485);
+    expect(padded!.frame.top).toBeCloseTo(-8);
+    expect(padded!.frame.height).toBeCloseTo(116);
+  });
+
+  it.each([0, 5, 30, 80, 300])('never makes neighbors %i px apart overlap', (gap) => {
+    const [a, b] = padScanBoxes([box(0, 400), box(400 + gap, 300)]);
+    expect(a!.frame.left + a!.frame.width).toBeLessThanOrEqual(b!.frame.left + 1e-6);
+  });
+
+  it('ignores words on other lines', () => {
+    const [padded] = padScanBoxes([box(1000, 400), box(590, 400, 150)]);
+    expect(padded!.frame.left).toBeCloseTo(940);
+  });
+
+  it('pads along the slant of the text', () => {
+    const [padded] = padScanBoxes([{ ...box(1000, 400), angle: Math.PI / 2 }]);
+    // Text runs downwards, so the extra room before the word is above it.
+    expect(padded!.frame.left + padded!.frame.width / 2).toBeCloseTo(1200);
+    expect(padded!.frame.top + padded!.frame.height / 2).toBeCloseTo(50 - 17.5);
   });
 });
 

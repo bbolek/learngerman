@@ -242,6 +242,63 @@ export function scanWordBox(word: Pick<ScanWord, 'frame' | 'cornerPoints'>): Sca
   };
 }
 
+/** Padding around a word box, as a fraction of its height. */
+const PAD_LEFT = 0.6;
+const PAD_RIGHT = 0.25;
+const PAD_Y = 0.08;
+/** Share of the gap between two words that the right-hand word may fill. */
+const GAP_SHARE_LEFT = 0.7;
+
+/**
+ * Widen word boxes so they cover the whole word. ML Kit's word boundaries are
+ * imprecise on small text and often cut off the first letter, sometimes part
+ * of the last. The padding grows into the gap to the neighboring words on the
+ * same line but never past it, so padded boxes don't run into each other.
+ * Entries line up with the input; null stays null.
+ */
+export function padScanBoxes(boxes: readonly (ScanBox | null)[]): (ScanBox | null)[] {
+  return boxes.map((box) => {
+    if (!box) return null;
+    const { left, top, width, height } = box.frame;
+    const cx = left + width / 2;
+    const cy = top + height / 2;
+    const cos = Math.cos(box.angle);
+    const sin = Math.sin(box.angle);
+
+    let gapLeft = Infinity;
+    let gapRight = Infinity;
+    for (const other of boxes) {
+      if (!other || other === box) continue;
+      const dx = other.frame.left + other.frame.width / 2 - cx;
+      const dy = other.frame.top + other.frame.height / 2 - cy;
+      // Offset along and across this word's own text direction.
+      const along = dx * cos + dy * sin;
+      const across = dy * cos - dx * sin;
+      if (Math.abs(across) > height / 2) continue;
+      const gap = Math.max(0, Math.abs(along) - (width + other.frame.width) / 2);
+      if (along < 0) gapLeft = Math.min(gapLeft, gap);
+      else gapRight = Math.min(gapRight, gap);
+    }
+
+    const padLeft = Math.min(PAD_LEFT * height, GAP_SHARE_LEFT * gapLeft);
+    const padRight = Math.min(PAD_RIGHT * height, (1 - GAP_SHARE_LEFT) * gapRight);
+    const padY = PAD_Y * height;
+    // Uneven padding moves the center along the text direction.
+    const shift = (padRight - padLeft) / 2;
+    const w = width + padLeft + padRight;
+    const h = height + 2 * padY;
+    return {
+      frame: {
+        left: cx + shift * cos - w / 2,
+        top: cy + shift * sin - h / 2,
+        width: w,
+        height: h,
+      },
+      angle: box.angle,
+    };
+  });
+}
+
 /**
  * Project a photo-pixel frame onto a view that shows the photo with
  * "contain" fit (letterboxed, centered). Returns null when the photo

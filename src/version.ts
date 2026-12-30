@@ -8,7 +8,7 @@
  *   APP_VERSION changes.
  */
 export const APP_VERSION = '1.0.10';
-export const OTA_BUILD = 2;
+export const OTA_BUILD = 6;
 
 /** Human-readable label, e.g. "1.0.10 (OTA 2)". */
 export const VERSION_LABEL = OTA_BUILD > 0 ? `${APP_VERSION} (OTA ${OTA_BUILD})` : APP_VERSION;

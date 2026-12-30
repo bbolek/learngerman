@@ -15,10 +15,25 @@ export interface ScanFrame {
   height: number;
 }
 
+export interface ScanPoint {
+  x: number;
+  y: number;
+}
+
+/** A word box that follows the text's slant: `frame` rotated by `angle` around its center. */
+export interface ScanBox {
+  frame: ScanFrame;
+  /** Clockwise rotation in radians. */
+  angle: number;
+}
+
 /** Minimal shape of an ML Kit text element (one recognized word). */
 export interface ScanElement {
   text: string;
+  /** Axis-aligned bounds; much larger than the word when the text is slanted. */
   frame?: ScanFrame | null;
+  /** The word's actual corners, clockwise from the text's own top-left. */
+  cornerPoints?: readonly ScanPoint[] | null;
 }
 
 export interface ScanWord {
@@ -27,6 +42,7 @@ export interface ScanWord {
   /** normalize()d key used for dictionary matching. */
   norm: string;
   frame: ScanFrame | null;
+  cornerPoints: readonly ScanPoint[] | null;
 }
 
 /**
@@ -48,7 +64,12 @@ export function collectScanWords(elements: ScanElement[]): ScanWord[] {
   for (const el of elements) {
     const word = cleanScannedWord(el.text);
     if (!word) continue;
-    words.push({ word, norm: normalize(word), frame: el.frame ?? null });
+    words.push({
+      word,
+      norm: normalize(word),
+      frame: el.frame ?? null,
+      cornerPoints: el.cornerPoints ?? null,
+    });
   }
   return words;
 }
@@ -165,6 +186,62 @@ export function uprightScanFrame(
   }
 }
 
+/** uprightScanFrame for a single point (a frame without extent). */
+export function uprightScanPoint(
+  point: ScanPoint,
+  exifOrientation: number,
+  photo: { width: number; height: number }
+): ScanPoint {
+  const { left, top } = uprightScanFrame(
+    { left: point.x, top: point.y, width: 0, height: 0 },
+    exifOrientation,
+    photo
+  );
+  return { x: left, y: top };
+}
+
+/**
+ * The tight, possibly rotated box around a word. OCR frames are axis-aligned,
+ * so on slanted text they balloon over neighboring words; the corner points
+ * describe the word itself. Falls back to the plain frame when the corners
+ * are missing, degenerate, or don't describe the same region as the frame.
+ */
+export function scanWordBox(word: Pick<ScanWord, 'frame' | 'cornerPoints'>): ScanBox | null {
+  const { frame, cornerPoints } = word;
+  if (!frame) return null;
+  const fallback: ScanBox = { frame, angle: 0 };
+  if (cornerPoints?.length !== 4) return fallback;
+
+  const xs = cornerPoints.map((p) => p.x);
+  const ys = cornerPoints.map((p) => p.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const right = Math.max(...xs);
+  const bottom = Math.max(...ys);
+  const tolerance = Math.max(4, 0.25 * Math.min(frame.width, frame.height));
+  const matchesFrame =
+    Math.abs(left - frame.left) <= tolerance &&
+    Math.abs(top - frame.top) <= tolerance &&
+    Math.abs(right - (frame.left + frame.width)) <= tolerance &&
+    Math.abs(bottom - (frame.top + frame.height)) <= tolerance;
+  if (!matchesFrame) return fallback;
+
+  // Average opposite edges: perspective makes the corners a slight trapezoid.
+  const [tl, tr, br, bl] = cornerPoints;
+  const alongX = (tr.x - tl.x + br.x - bl.x) / 2;
+  const alongY = (tr.y - tl.y + br.y - bl.y) / 2;
+  const width = Math.hypot(alongX, alongY);
+  const height = Math.hypot((bl.x - tl.x + br.x - tr.x) / 2, (bl.y - tl.y + br.y - tr.y) / 2);
+  if (!(width >= 1 && height >= 1)) return fallback;
+
+  const cx = (tl.x + tr.x + br.x + bl.x) / 4;
+  const cy = (tl.y + tr.y + br.y + bl.y) / 4;
+  return {
+    frame: { left: cx - width / 2, top: cy - height / 2, width, height },
+    angle: Math.atan2(alongY, alongX),
+  };
+}
+
 /**
  * Project a photo-pixel frame onto a view that shows the photo with
  * "contain" fit (letterboxed, centered). Returns null when the photo
@@ -189,10 +266,11 @@ export function mapFrameToView(
 
 /**
  * Reconcile the camera-reported photo size with the size the image actually
- * decodes to (EXIF applied). Some Android devices (e.g. Samsung) store the
- * sensor's landscape pixels with an EXIF rotation and expo-camera reports
- * those un-rotated dimensions, while ML Kit and the image view both work in
- * the upright orientation. If the decoded aspect disagrees with the reported
+ * decodes to (EXIF applied). When EXIF data is requested on Android,
+ * expo-camera leaves the sensor's landscape pixels un-rotated and reports
+ * those dimensions, while ML Kit and the image view both work in the upright
+ * orientation. The scanner no longer requests EXIF there, so this is only a
+ * safety net. If the decoded aspect disagrees with the reported
  * one, swap width/height so frames and the preview share one space.
  */
 export function uprightPhotoSize(

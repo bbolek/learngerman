@@ -8,8 +8,12 @@ import {
   dedupeScanWords,
   mapFrameToView,
   resolveScanWords,
+  scanWordBox,
   uprightPhotoSize,
   uprightScanFrame,
+  uprightScanPoint,
+  type ScanFrame,
+  type ScanPoint,
 } from '@/logic/scan';
 
 /** Adapt better-sqlite3 to the async QueryDb surface used by the app. */
@@ -168,6 +172,65 @@ describe('uprightScanFrame', () => {
       expect(up.left + up.width).toBeLessThanOrEqual(photo.width);
       expect(up.top + up.height).toBeLessThanOrEqual(photo.height);
     }
+  });
+});
+
+/** Corners of a w×h word centered on (cx, cy), slanted clockwise by `angle`. */
+function slantedCorners(cx: number, cy: number, w: number, h: number, angle: number): ScanPoint[] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [
+    [-w / 2, -h / 2],
+    [w / 2, -h / 2],
+    [w / 2, h / 2],
+    [-w / 2, h / 2],
+  ].map(([x, y]) => ({ x: cx + x * cos - y * sin, y: cy + x * sin + y * cos }));
+}
+
+function boundsOf(points: ScanPoint[]): ScanFrame {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
+describe('uprightScanPoint', () => {
+  it('maps corners into the same place as the frame for every orientation', () => {
+    const photo = { width: 3000, height: 4000 };
+    const frame = { left: 100, top: 200, width: 400, height: 50 };
+    const corners = slantedCorners(300, 225, 400, 50, 0);
+    for (const orientation of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const mapped = corners.map((p) => uprightScanPoint(p, orientation, photo));
+      expect(boundsOf(mapped)).toEqual(uprightScanFrame(frame, orientation, photo));
+    }
+  });
+});
+
+describe('scanWordBox', () => {
+  it.each([-90, -30, -10, 0, 10, 30, 90])('recovers the word box at %i° slant', (deg) => {
+    const angle = (deg * Math.PI) / 180;
+    const cornerPoints = slantedCorners(1000, 800, 400, 50, angle);
+    const box = scanWordBox({ frame: boundsOf(cornerPoints), cornerPoints })!;
+    expect(box.angle).toBeCloseTo(angle);
+    expect(box.frame.width).toBeCloseTo(400);
+    expect(box.frame.height).toBeCloseTo(50);
+    expect(box.frame.left).toBeCloseTo(800);
+    expect(box.frame.top).toBeCloseTo(775);
+  });
+
+  it('falls back to the frame when corners are missing, degenerate or elsewhere', () => {
+    const frame = { left: 100, top: 200, width: 400, height: 50 };
+    const plain = { frame, angle: 0 };
+    expect(scanWordBox({ frame, cornerPoints: null })).toEqual(plain);
+    expect(scanWordBox({ frame, cornerPoints: [{ x: 100, y: 200 }] })).toEqual(plain);
+    expect(scanWordBox({ frame, cornerPoints: slantedCorners(2000, 2000, 400, 50, 0) })).toEqual(plain);
+    const flat = { left: 100, top: 200, width: 400, height: 0 };
+    expect(scanWordBox({ frame: flat, cornerPoints: slantedCorners(300, 200, 400, 0, 0) })).toEqual({
+      frame: flat,
+      angle: 0,
+    });
+    expect(scanWordBox({ frame: null, cornerPoints: null })).toBeNull();
   });
 });
 

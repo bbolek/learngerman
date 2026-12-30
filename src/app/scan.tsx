@@ -34,8 +34,10 @@ import {
   dedupeScanWords,
   mapFrameToView,
   resolveScanWords,
+  scanWordBox,
   uprightPhotoSize,
   uprightScanFrame,
+  uprightScanPoint,
   type ScanHit,
   type ScanWord,
 } from '@/logic/scan';
@@ -92,7 +94,9 @@ export default function ScanScreen() {
       const photo = await camRef.current?.takePictureAsync({
         quality: 0.7,
         shutterSound: false,
-        exif: true,
+        // Only iOS needs the orientation tag (below). On Android, asking for
+        // EXIF makes expo-camera skip rotating the photo upright.
+        exif: Platform.OS === 'ios',
       });
       if (!photo) return;
       const ocr = await mods.recognize(photo.uri);
@@ -103,7 +107,14 @@ export default function ScanScreen() {
       const orientation =
         Platform.OS === 'ios' ? Number((photo.exif as { Orientation?: unknown })?.Orientation) || 1 : 1;
       const words = collectScanWords(elements).map((w) =>
-        w.frame ? { ...w, frame: uprightScanFrame(w.frame, orientation, photo) } : w
+        w.frame
+          ? {
+              ...w,
+              frame: uprightScanFrame(w.frame, orientation, photo),
+              cornerPoints:
+                w.cornerPoints?.map((p) => uprightScanPoint(p, orientation, photo)) ?? null,
+            }
+          : w
       );
       const unique = dedupeScanWords(words);
       const hits = await resolveScanWords(getDb(), unique.map((w) => w.norm));
@@ -245,8 +256,8 @@ function ResultView({
   // Fixed-size inner canvas, aspect-fit to the expanded viewport. Overlay
   // boxes are positioned once in canvas coordinates; zoom and collapse are
   // pure transforms, so the boxes always track the image.
-  // The camera may report un-rotated sensor dimensions (Samsung & co. store
-  // landscape pixels + EXIF rotation); the decoded image tells us the truth.
+  // Should the camera ever report un-rotated sensor dimensions, the decoded
+  // image tells us the truth.
   const [decoded, setDecoded] = useState<{ width: number; height: number } | null>(null);
   const photo = uprightPhotoSize(result.photo, decoded);
   const photoOk = photo.width > 0 && photo.height > 0;
@@ -360,8 +371,9 @@ function ResultView({
               onLoad={(e) => setDecoded({ width: e.source.width, height: e.source.height })}
             />
             {decoded && result.words.map((w, i) => {
-              if (!w.frame) return null;
-              const box = mapFrameToView(w.frame, photo, { width: canvasW, height: canvasH });
+              const wordBox = scanWordBox(w);
+              if (!wordBox) return null;
+              const box = mapFrameToView(wordBox.frame, photo, { width: canvasW, height: canvasH });
               if (!box) return null;
               const known = result.hits.has(w.norm);
               return (
@@ -375,6 +387,7 @@ function ResultView({
                       top: box.top,
                       width: box.width,
                       height: box.height,
+                      transform: [{ rotate: `${wordBox.angle}rad` }],
                       borderColor: known ? t.primary : t.inkFaint,
                     },
                   ]}

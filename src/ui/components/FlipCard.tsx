@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import Animated, {
   interpolate,
@@ -20,10 +20,13 @@ interface FlipCardProps {
 /** Tap-to-flip card with a rotateY spring — the review screen centerpiece. */
 export function FlipCard({ front, back, flipped, onFlip }: FlipCardProps) {
   const t = useTheme();
-  const rotation = useSharedValue(0);
+  const rotation = useSharedValue(flipped ? 180 : 0);
 
-  if (flipped && rotation.value === 0) rotation.value = withSpring(180, { damping: 15 });
-  if (!flipped && rotation.value === 180) rotation.value = withSpring(0, { damping: 15 });
+  // Always retarget, even mid-spring: waiting for the spring to settle would
+  // swallow quick taps and leave the card out of sync with `flipped`.
+  useEffect(() => {
+    rotation.value = withSpring(flipped ? 180 : 0, { damping: 15 });
+  }, [flipped, rotation]);
 
   const frontStyle = useAnimatedStyle(() => ({
     transform: [{ perspective: 1200 }, { rotateY: `${rotation.value}deg` }],

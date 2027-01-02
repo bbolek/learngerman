@@ -206,6 +206,9 @@ export default function ReviewScreen() {
           />
         ) : (
         <FlipCard
+          // Fresh card per step: starts face-up instead of spinning back and
+          // flashing the next word's answer.
+          key={index}
           flipped={flipped}
           onFlip={() => setFlipped((f) => !f)}
           front={
@@ -280,11 +283,14 @@ export default function ReviewScreen() {
           <RateButton bg={t.successDim} fg={t.onSuccessDim} label="Einfach" sub={previewInterval(cardState, 3, now)} onPress={() => rate(3)} />
         </View>
       ) : challenge ? null : (
-        <View style={[styles.tapHint, { borderColor: t.line, marginBottom: insets.bottom + spacing.md }]}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setFlipped(true)}
+          style={[styles.tapHint, { borderColor: t.line, marginBottom: insets.bottom + spacing.md }]}>
           <AppText variant="secondary" muted>
             Tippen zum Umdrehen
           </AppText>
-        </View>
+        </Pressable>
       )}
     </View>
   );
